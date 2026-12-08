@@ -175,6 +175,18 @@ def main():
                                     terminal_format="v1")
     check("legacy v1 terminal reads its v1-licensed public face",
           legacy_read["allowed"])
+    # terminals are backward but not forward compatible: a face-aware v2
+    # licence packet must never render on yesterday's v1-only kiosk
+    v2_on_v1 = station.read_face(rid, lic_a, sig_a, 5, now=MORNING,
+                                 classroom_use=CLASS_USE,
+                                 terminal_format="v1")
+    check("v1-only kiosk cannot render a v2 (face-aware) licence packet",
+          not v2_on_v1["allowed"] and "format" in v2_on_v1["reason"])
+    v1_on_v2 = station.read_face(rid, lic_b, sig_b, 5, now=MORNING,
+                                 classroom_use=CLASS_USE,
+                                 terminal_format="v2")
+    check("v2 terminal is backward compatible with the v1 packet",
+          v1_on_v2["allowed"])
 
     # ---------------- T. tamper fold evidence only; then swap the licence
     section("T. Single-change experiments: fold evidence, then licence")

@@ -135,9 +135,11 @@ def decide(licence, now, position, classroom_use, terminal_format,
 
 
 def _formats_served_by(licence_format):
-    # a v2-aware terminal also renders legacy v1 pages; a v1-only kiosk
-    # can never render the face-aware v2 format
-    return {"v1": {"v1"}, "v2": {"v1", "v2"}}[licence_format]
+    # Terminals are backward compatible, not forward compatible: a v2
+    # terminal renders legacy v1 pages, but a v1-only kiosk cannot render
+    # the face-aware v2 format.  The set returned is therefore the
+    # terminals that can safely serve a packet of ``licence_format``.
+    return {"v1": {"v1", "v2"}, "v2": {"v2"}}[licence_format]
 
 
 def licence_fingerprint(licence):
