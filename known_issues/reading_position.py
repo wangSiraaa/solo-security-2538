@@ -1,16 +1,21 @@
 """Check how two legitimate physical contracts read one synthetic print run."""
 from copy import deepcopy
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from proofpress.prooflib.foldcheck import fold_and_read
 from proofpress.prooflib.image import normalized_hash
 from proofpress.prooflib.receive import extract_proof, match_pages
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def check_position():
-    sample = Path("proofpress/demo/out")
+    sample = ROOT / "proofpress/demo/out"
     imposed = sample / "shopA/out/01-ed2-via-gatewayA"
     manifests, _, images = extract_proof(sample / "sender/outbox/job-117-ed2.eml")
     _, manifest = manifests[0]

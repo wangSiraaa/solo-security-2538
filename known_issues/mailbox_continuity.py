@@ -1,15 +1,20 @@
 """An ordinary ready print job survives the refusal of a neighbouring job."""
 import json
+import sys
 from pathlib import Path
 from shutil import copy2, copytree
 from tempfile import TemporaryDirectory
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from proofpress.prooflib.keys import gen_keypair
 from proofpress.prooflib.receive import process_mailbox
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def check_continuity():
-    sample = Path("proofpress/demo/out")
+    sample = ROOT / "proofpress/demo/out"
     names = ("01-ed2-via-gatewayA.eml", "03-ordinary.eml")
     with TemporaryDirectory(prefix="press-intake-") as location:
         root = Path(location)
