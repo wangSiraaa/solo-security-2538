@@ -77,22 +77,21 @@ def build_binding_record(output_index_path, contract, manifest,
     with open(os.path.join(out_dir, "reading_order.json")) as f:
         reading = json.load(f)
     read_hashes = reading["positions"]
+    # provenance is produced by the physical fold itself (each leaf carries
+    # its delivered-side source through every fold), not re-derived here
+    read_sources = report["read_sources"]
+    if len(read_sources) != len(read_hashes):
+        raise ValueError("fold evidence lacks one provenance entry per face")
     neighbours = _face_neighbours(read_hashes,
                                   manifest["binding_direction"])
 
-    with open(output_index_path) as f:
-        index = json.load(f)
-    # provenance per position: locate each read hash on the delivered
-    # sheets (sheet file, side, grid cell) via the imposed index
-    provenance = _provenance_from_index(index, read_hashes,
-                                        approved_by_hash)
-
     entries = []
-    for pos, h in enumerate(read_hashes, start=1):
+    for pos, (h, source) in enumerate(zip(read_hashes, read_sources),
+                                      start=1):
         entries.append({
             "position": pos,
             "sha256": h,
-            "source": provenance[h],
+            "source": source,
             "faces": [{
                 "face": "recto" if pos % 2 else "verso",
                 "leaf": (pos + 1) // 2,
@@ -134,69 +133,6 @@ def build_binding_record(output_index_path, contract, manifest,
     return record, data, sig, report
 
 
-def _recover_cell_hash(cell_img, page_w, page_h, read_hashes):
-    """Recognize the approved page printed in a cell, trying all four
-    orientations exactly as the human proofreader turns a sheet around."""
-    cropped = cell_img.center_crop(page_w, page_h)
-    for k in (0, 1, 2, 3):
-        img = cropped.rot90_cw(k) if k else cropped
-        h = normalized_hash(img)
-        if h in read_hashes:
-            return h
-    return None
-
-
-def _provenance_from_index(index, read_hashes, approved_by_hash):
-    """Map each read content hash to the sheet side/cell it was read from.
-
-    Uses foldcheck's own pixel recovery (all four orientations) so the
-    provenance is what the proofreader actually saw, not the imposition
-    plan.  Reused plates may legitimately appear on several cells; every
-    *position* still gets a real source.
-    """
-    from .image import load_png_file
-    page_w, page_h = im_size(approved_by_hash)
-    provenance = {}
-    for sig in index["signatures"]:
-        for package in [sig, *sig["inserts"]]:
-            for sheet in package["sheets"]:
-                folds = sheet["folds"]
-                if not folds:
-                    W = H = 1
-                else:
-                    from .geom import grid_dims_from_folds
-                    W, H = grid_dims_from_folds(folds)
-                for side in ("front", "back"):
-                    img = load_png_file(sheet[side])
-                    m = sheet["margin"]
-                    cw = (sheet["paper_w"] - 2 * m) // W
-                    ch = (sheet["paper_h"] - 2 * m) // H
-                    for c in range(W):
-                        for r in range(H):
-                            x = m + c * cw
-                            y = m + (H - 1 - r) * ch
-                            cell = img.crop(x, y, cw, ch)
-                            h = _recover_cell_hash(cell, page_w, page_h,
-                                                   read_hashes)
-                            if h is not None and h not in provenance:
-                                provenance[h] = {
-                                    "sheet": os.path.basename(sheet[side]),
-                                    "side": side, "cell": [c, r],
-                                    "flip_axis": sheet["flip_axis"]}
-    missing = [h for h in read_hashes if h not in provenance]
-    if missing:
-        raise ValueError("fold read has no sheet provenance: %s"
-                         % missing[0][:12])
-    return provenance
-
-
-def im_size(approved_by_hash):
-    sizes = {(im.w, im.h) for im in approved_by_hash.values()}
-    if len(sizes) != 1:
-        raise ValueError("heterogeneous page sizes unsupported")
-    return next(iter(sizes))
-
-
 def verify_binding_record(record, signature, bench_pub):
     """Authenticate the record and check its internal range/adjacency."""
     if record.get("profile") != PROFILE:
@@ -209,16 +145,20 @@ def verify_binding_record(record, signature, bench_pub):
         raise ValueError("binding record has a non-contiguous page range")
     if len(positions) != rng["positions"]:
         raise ValueError("binding record range count inconsistent")
-    hashes = [e["sha256"] for e in record["entries"]]
     # identical pixel content may legally recur (a reused plate); the
-    # position list, not hash uniqueness, is what carries the range
-    del hashes
-    # every declared turn must stay inside the signed range and point at
-    # the leaf mate (the only adjacency a kiosk may navigate)
+    # position list, not hash uniqueness, is what carries the range.
+    # Every declared turn must stay inside the signed range and name the
+    # leaf mate (the only adjacency a kiosk may navigate).
+    mate = {p: (p + 1 if p % 2 else p - 1)
+            for p in range(rng["first"], rng["last"] + 1)}
+    if rng["last"] % 2:
+        mate[rng["last"]] = None
     for e in record["entries"]:
         nxt = e["faces"][0]["turn_to_position"]
-        if nxt is not None and not (rng["first"] <= nxt <= rng["last"]):
-            raise ValueError("face adjacency escapes the signed range")
+        if nxt != mate[e["position"]]:
+            raise ValueError(
+                "position %d adjacency %r is not its leaf mate %r"
+                % (e["position"], nxt, mate[e["position"]]))
     return True
 
 

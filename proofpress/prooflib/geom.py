@@ -81,16 +81,21 @@ def back_frame(fa, flip_axis):
 class Leaf:
     """A physical leaf: two printed sides plus both frames."""
 
-    __slots__ = ("front", "back", "fa", "fb")
+    __slots__ = ("front", "back", "fa", "fb", "provenance")
 
-    def __init__(self, front, back, fa, fb):
+    def __init__(self, front, back, fa, fb, provenance=None):
         self.front = front  # payload attached to side A (position/image)
         self.back = back    # payload attached to side B
         self.fa = list(fa)
         self.fb = list(fb)
+        # physical source of each delivered side (sheet file, side, grid
+        # cell); carried through the fold so the proofreader's read can
+        # report where every upright page actually came from
+        self.provenance = provenance or {}
 
     def copy(self):
-        return Leaf(self.front, self.back, list(self.fa), list(self.fb))
+        return Leaf(self.front, self.back, list(self.fa), list(self.fb),
+                    dict(self.provenance))
 
     def flip_v(self):
         self.fa = [flip_v(v) for v in self.fa]

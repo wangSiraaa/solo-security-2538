@@ -74,9 +74,10 @@ def main():
                          "margin": contract["margin"],
                          "folds": contract["folds"],
                          "flip_axis": contract["flip_axis"]}
-                (hashes, _imgs), _openings = _read_book(
+                (hashes, _imgs), _openings, sources = _read_book(
                     [{"main": sheet, "inserts": []}], direction,
                     contract["cuts"], PAGE_W, PAGE_H, approved)
+                assert len(sources) == len(hashes)
             want = [normalized_hash(pages[p]) for p in positions]
             ok = hashes == want
             failures += 0 if ok else 1

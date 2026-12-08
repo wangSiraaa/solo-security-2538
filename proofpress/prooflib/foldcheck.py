@@ -96,7 +96,16 @@ def _load_sheet_cells(sheet, page_w, page_h, approved_by_hash):
             fb0 = geom.back_frame((geom.X, geom.Y, geom.Z), flip)
             rho_b_sheet = _sheet_rotation_from_view(rho_b, flip)
             fb = [geom.rotz_cw_k(v, rho_b_sheet) for v in fb0]
-            leaf = geom.Leaf((img_a, h_a), (img_b, h_b), fa, fb)
+            provenance = {
+                "A": {"sheet": os.path.basename(sheet["front"]),
+                      "side": "front", "cell": [c, r],
+                      "flip_axis": sheet["flip_axis"]},
+                "B": {"sheet": os.path.basename(sheet["back"]),
+                      "side": "back", "cell": [cv, rv],
+                      "flip_axis": sheet["flip_axis"]},
+            }
+            leaf = geom.Leaf((img_a, h_a), (img_b, h_b), fa, fb,
+                             provenance)
             grid[(c, r)] = [leaf]
     return grid, W, H
 
@@ -105,11 +114,24 @@ def _read_book(sheets_per_signature, direction, cuts, page_w, page_h,
                approved_by_hash):
     """Fold every signature, insert inserts, and read the book.
 
-    Returns (read_hashes, openings) with openings a list of (left, right)
-    hash pairs as the reader sees them.
+    Returns (read_hashes, openings, read_sources) with openings a list of
+    (left, right) hash pairs as the reader sees them, and read_sources the
+    physical delivered-side provenance of each read position.
     """
     read_hashes = []
     read_images = []
+    read_sources = []
+
+    def _emit(leaf, frames, payload):
+        if frames[2] == geom.Z:
+            read_hashes.append(payload[1])
+            read_images.append(payload[0])
+            # frame fa/fb identity tells which delivered side stands here
+            side = "A" if frames is leaf.fa else "B"
+            read_sources.append(leaf.provenance[side])
+            if frames[1] != geom.Y:
+                raise ValueError("page not upright in the finished book")
+
     for sig in sheets_per_signature:
         grid, W, H = _load_sheet_cells(sig["main"], page_w, page_h,
                                        approved_by_hash)
@@ -147,27 +169,17 @@ def _read_book(sheets_per_signature, direction, cuts, page_w, page_h,
         for leaf in stack:
             for frames, payload in ((leaf.fa, leaf.front),
                                     (leaf.fb, leaf.back)):
-                if frames[2] == geom.Z:
-                    read_hashes.append(payload[1])
-                    read_images.append(payload[0])
-                    if frames[1] != geom.Y:
-                        raise ValueError(
-                            "page not upright in the finished book")
+                _emit(leaf, frames, payload)
             leaf.flip_v()  # reader turns the leaf
             for frames, payload in ((leaf.fa, leaf.front),
                                     (leaf.fb, leaf.back)):
-                if frames[2] == geom.Z:
-                    read_hashes.append(payload[1])
-                    read_images.append(payload[0])
-                    if frames[1] != geom.Y:
-                        raise ValueError(
-                            "page not upright in the finished book")
+                _emit(leaf, frames, payload)
     openings = []
     for k in range(0, len(read_hashes) - 2, 2):
         a = (read_hashes[k + 1], read_images[k + 1])
         b = (read_hashes[k + 2], read_images[k + 2])
         openings.append((a, b) if direction == "ltr" else (b, a))
-    return (read_hashes, read_images), openings
+    return (read_hashes, read_images), openings, read_sources
 
 
 def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
@@ -228,8 +240,10 @@ def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
                             "sheet": ins["sheets"][0]})
         sigs.append({"main": main_sheet, "inserts": inserts})
 
-    (read_hashes, read_images), openings = _read_book(
+    (read_hashes, read_images), openings, read_sources = _read_book(
         sigs, direction, cuts, page_w, page_h, approved_by_hash)
+    if len(read_sources) != len(read_hashes):
+        raise ValueError("fold read lost physical provenance for a face")
 
     expected = list(manifest["page_order"])
     report = {
@@ -275,7 +289,9 @@ def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
                 "verified": bool(report["order_matches_manifest"])})
 
     with open(os.path.join(out_dir, "reading_order.json"), "w") as f:
-        json.dump({"positions": read_hashes}, f, indent=1)
+        json.dump({"positions": read_hashes,
+                   "sources": read_sources}, f, indent=1)
     with open(os.path.join(out_dir, "fold_report.json"), "w") as f:
         json.dump(report, f, indent=1, ensure_ascii=False)
+    report["read_sources"] = read_sources
     return report

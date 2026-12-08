@@ -18,6 +18,47 @@
 是本地 PEM 文件；收件席只有编辑**公钥**、自己的店钥、本地工单表与装订合约，
 结构上不接触发件席的任何状态（发件日志只存在 `sender/` 下）。
 
+## 异地借阅机上架服务（shelf / licensing / kiosk / relay）
+
+签章校样只解决"印得对不对"；`prooflib/` 下半部分把同一套可核验内容延伸到
+**异地借阅机**，四个角色各持各的密钥，互不分发私有状态：
+
+| 模块 | 角色 | 职责 |
+| --- | --- | --- |
+| `shelf.py` | 制样席（bench） | 从**实折**印张读出某次装订的页面范围，生成并签章 **binding record**：逐面内容哈希、来源印张/面/单元格、叶与相邻面、折读证据（折读报告哈希+读序哈希） |
+| `licensing.py` | 审核员（auditor） | 签发**教师许可证**：教师、课堂用途、终端可读格式（v1 旧机 / v2 新机）、公共面授权、可在指定时刻收回的临时扩阅 |
+| `kiosk.py` | 异地借阅机 | 只上架验签通过的 record；逐面按 许可证×用途×终端格式×当前时刻 授权；翻叶、图层、导出件都不可能出现未授权的相邻面 |
+| `relay.py` | 馆校转接端 | 离线教室与审核员之间的唯一链路；逐次取阅并登记租约，使"中午收回扩阅"对在途承诺的影响可核查 |
+
+关键不变量（`demo/run_kiosk_demo.py` 逐项断言，共 34 项）：
+
+* **只改折读证据**（record 里的读序哈希）→ record 验签失败，拒绝上架；页面像素
+  一个没动也不行。
+* **只换教师许可证**（同一架位、同一外观）→ 同一位老师原本可读的面立即变成拒读，
+  另一位老师的边界不受影响。
+* 未授权的相邻面：开口图层里没有该面像素、翻叶请求返回 denial、导出包里没有该面
+  文件；`verify_export` 独立复核包内哈希与文件清单，证明**未多给一面**。
+* 中午收回扩阅：午前已取阅的扩阅面作为不可撤销租约保留（在途承诺有效）；收回后
+  同一开口下再取扩阅相邻面一律拒绝，公共面照常交付，租约日志精确划出中午边界。
+* 旧 v1 借阅机只收扁平 v1 包（无相邻表），v2 包带签章相邻表；v1 包的逐面哈希
+  清单就是"没有多给一面"的证据。
+* 离线教室的另一条路——课前把当堂课的合法面导出成本地副本，副本物理上只含
+  授权面。
+
+### 初版 Git 对照树与两个插叶位置
+
+```
+python3 demo/setup_edition1_worktree.py   # 建 edition1-reference 分支+worktree
+cd ../edition1-printshop
+python3 proofpress/demo/two_insert_positions.py
+```
+
+初版印厂在独立 worktree 里把工单钉在 edition 1（ed1 受理、ed2 拒收，与主仓
+正好相反）。同一批实物印张按两种合法折法折读：签过的插位（第 2 叶后）读序与
+清单一致、仍是唯一授权读序；挪到第 3 叶后的合法折法仍能读出 18 个面，但报告
+`order_matches_manifest=false` 并记录插位不一致——**合法的另一种折法不得报告
+原批准顺序**。
+
 ## 目录
 
 ```
@@ -38,24 +79,45 @@ prooflib/
                  （十字规线+裁切角）的正反印张 PNG 与多页 PDF
   foldcheck.py   换班制样人：自己的折法——从印张像素识别页与印刷旋转、
                  折帖、开裁、插页、绕书脊翻叶，导出实际页序与跨缝图；
+                 插位以实际采用的合约为准并记录与印张索引的不一致，
                  绝不读取邮件中的预期页码充当成品
   geom.py        叶帧(u,v,n)与折叠物理；image.py 无依赖 PNG 编解码与规范化
+  shelf.py       制样席：实折页图 -> 签章 binding record（页面范围、逐面
+                 来源、叶相邻、折读证据），独立验签与范围/相邻校验
+  licensing.py   审核员签发的教师许可证（用途/终端格式/公共面/可收回扩阅），
+                 按显式时刻做逐面授权决定
+  kiosk.py       借阅机：只上架验签 record；逐面授权、翻叶、开口图层、
+                 v1/v2 导出包与"无未申报面"独立复核
+  relay.py       馆校转接端：离线教室逐次取阅、租约登记、收回边界核查
   keys.py        OpenSSL Ed25519 封装；pdf.py 极简多页 PDF；font.py 3x5 字模
 tests/roundtrip.py   几何核心回环自检（4 种合约 × 2 种装订方向，像素级）
-demo/run_demo.py     全部验收场景（26 项断言）
+demo/run_demo.py            印厂全部验收场景（26 项断言）
+demo/run_kiosk_demo.py      借阅机服务全演练（34 项断言）
+demo/setup_edition1_worktree.py  初版印厂 Git 对照树（分支+worktree）
+demo/two_insert_positions.py    对照树内同批实物的两个插叶位置
 ```
 
 ## 运行
 
 ```
-./run_all.sh          # 几何回环自检 + 完整演练（26 项检查）
+./run_all.sh          # 几何回环 + 印厂演练(26) + 借阅机演练(34) + 两个回归用例
 python3 demo/run_demo.py
+python3 demo/run_kiosk_demo.py
 ```
 
-产物在 `demo/out/`：真实 `.eml`（发件箱、两种网关出口、两个印厂信箱）、
+`known_issues/` 下的两个回归用例可从任意目录直接 `python3` 运行（脚本自行
+定位仓库根），不再依赖调用方的 cwd 或 `PYTHONPATH`。
+
+印厂产物在 `demo/out/`：真实 `.eml`（发件箱、两种网关出口、两个印厂信箱）、
 各印厂的正反印张 PNG 与 `imposed_book.pdf`、折读报告 `fold_report.json`、
 导出的页序 `reading_order.json` 与跨缝图 `spread_p10_p11.png`、店钥签发的
 回执 `receipt-*.json(+ .sig)`、普通件 `ordinary_print.pdf`。
+
+借阅机产物在 `demo/kiosk_out/`：签章 `binding_record.json(+ .sig)`、各密钥、
+借阅机本地架位、v1 旧机与 v2 新机的导出包（`packet.json/.sig`、`face-*.png`、
+`lesson.pdf`）、离线本地副本与审计日志 `kiosk_audit.jsonl`。两类产物都已在
+`.gitignore` 中忽略，由演练随时再生成；初版对照树所需产物在
+`edition1-reference` 分支内强制留档。
 
 ## 演练覆盖的验收点
 
