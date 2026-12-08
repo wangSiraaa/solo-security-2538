@@ -33,14 +33,17 @@ def check_continuity():
         jobs["job-117"]["contract"] = "A-BADINSERT"
         (desk / "jobs.json").write_text(json.dumps(jobs))
         after = root / "after"
-        try:
-            process_mailbox(str(desk), str(mailbox), str(after))
-        except ValueError as error:
-            if "insert placement mismatch" not in str(error):
-                raise
+        # the infeasible neighbour is quarantined as a rejected mail; the
+        # inbox must stay open and still process the ordinary job
+        verdicts_after = process_mailbox(str(desk), str(mailbox), str(after))
+        assert any(v["verdict"] == "rejected"
+                   and "insert placement mismatch" in (v["reason"] or "")
+                   for v in verdicts_after), "infeasible job not quarantined"
         assert (after / ordinary_pdf).is_file(), (
             "ORDINARY_MAIL_LOST: a refused neighbouring job must not close the inbox"
         )
+        print("Control: refused neighbour is quarantined, ordinary mail "
+              "still prints.")
 
 
 if __name__ == "__main__":

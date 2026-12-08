@@ -212,7 +212,10 @@ def process_mailbox(shop_dir, mailbox_dir, out_root):
         out_dir = os.path.join(out_root, os.path.splitext(name)[0])
         try:
             res = process_eml(shop_dir, eml, out_dir)
-        except Rejection as e:
+        except (Rejection, ValueError) as e:
+            # A single bad mail (bad signature, infeasible contract, ...)
+            # is quarantined on its own; neighbouring ordinary work must
+            # keep flowing through the inbox.
             os.makedirs(out_dir, exist_ok=True)
             res = {"mail": eml, "shop": os.path.basename(shop_dir),
                    "verdict": "rejected", "reason": str(e), "outputs": None}

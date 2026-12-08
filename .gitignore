@@ -1,0 +1,6 @@
+# generated runtime artifacts
+__pycache__/
+*.pyc
+proofpress/demo/out/
+proofpress/demo/kiosk_out/
+edition1-printshop/

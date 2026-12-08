@@ -177,6 +177,14 @@ def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
     approved_by_hash: {normalized_hash: Img} of the approved pages (taken
     from the verified mail -- used only to recognize pages, never their
     expected order).
+
+    The insert placement is taken from the *contract the proofreader
+    actually folds to* (not from the delivered sheet index): the index only
+    records where insert sheets happen to have been printed, while the
+    physical act of inserting follows the contract.  A sheet index whose
+    inserts disagree with the contract is a mismatched delivery and is
+    rejected outright, so a legal alternative fold can never be reported
+    as the originally approved reading order.
     """
     os.makedirs(out_dir, exist_ok=True)
     with open(output_index_path) as f:
@@ -189,12 +197,34 @@ def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
         raise ValueError("heterogeneous page sizes unsupported")
     page_w, page_h = next(iter(dims))
 
+    # Insert placement is part of the fold the proofreader performs; it
+    # comes from the contract in hand.  If the delivered sheet index was
+    # made for another fold (insert slots elsewhere), folding it under the
+    # contract actually used still yields a readable book, but that read
+    # can never be reported as the signed reading order.
+    contract_inserts = {}
+    for ci in contract.get("inserts", []):
+        contract_inserts.setdefault(ci["signature"], []).append(
+            ci["after_leaf"])
+    insert_mismatch = []
     sigs = []
     for sig_entry in index["signatures"]:
         main_sheet = sig_entry["sheets"][0]
+        index_slots = sorted(i["after_leaf"] for i in sig_entry["inserts"])
+        contract_slots = sorted(contract_inserts.get(sig_entry["id"], []))
+        if index_slots != contract_slots:
+            insert_mismatch.append({
+                "signature": sig_entry["id"],
+                "index_after_leaf": index_slots,
+                "contract_after_leaf": contract_slots})
         inserts = []
-        for ins in sig_entry["inserts"]:
-            inserts.append({"after_leaf": ins["after_leaf"],
+        for k, ins in enumerate(sig_entry["inserts"]):
+            # the proofreader physically inserts at the contract slot;
+            # if the index was folded for another slot the sheets are
+            # paired by order and land at the contract position
+            after = (contract_slots[k] if k < len(contract_slots)
+                     else ins["after_leaf"])
+            inserts.append({"after_leaf": after,
                             "sheet": ins["sheets"][0]})
         sigs.append({"main": main_sheet, "inserts": inserts})
 
@@ -205,7 +235,9 @@ def fold_and_read(output_index_path, contract, manifest, approved_by_hash,
     report = {
         "contract": contract["id"],
         "positions_read": len(read_hashes),
-        "order_matches_manifest": read_hashes == expected,
+        "order_matches_manifest": (read_hashes == expected
+                                   and not insert_mismatch),
+        "insert_placement_mismatch": insert_mismatch,
         "openings_checked": [],
         "approvals": [],
     }
