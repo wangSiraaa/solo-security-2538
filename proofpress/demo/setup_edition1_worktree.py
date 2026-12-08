@@ -84,12 +84,20 @@ def main():
     # commit the reference run inside its own worktree/branch.  Using
     # ``git -C WORKTREE`` is essential: running from a script that lives in
     # the main checkout, a bare ``git add`` would otherwise stage into the
-    # main worktree's index instead of this branch.
-    subprocess.run(["git", "-C", str(WORKTREE), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(WORKTREE), "commit", "-m",
-                    "edition-1 reference printshop: pin job-117 to edition 1"
-                    "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"],
-                   check=True, stdout=subprocess.PIPE, text=True)
+    # main worktree's index instead of this branch.  The reference outputs
+    # are git-ignored as build products on the trunk, but this branch
+    # exists to keep the edition-1 printshop readable, so force-add them.
+    subprocess.run(["git", "-C", str(WORKTREE), "add", "-f",
+                    str(Path("proofpress/demo/out/shopA-ed1")),
+                    str(Path("proofpress/demo/out/mailbox-ed1"))],
+                   check=True)
+    proc = subprocess.run(
+        ["git", "-C", str(WORKTREE), "commit", "-m",
+         "edition-1 reference printshop: pin job-117 to edition 1"
+         "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0 and "nothing to commit" not in proc.stderr:
+        raise RuntimeError(proc.stderr)
     print("branch %s now holds the readable edition-1 comparison tree"
           % BRANCH)
 
